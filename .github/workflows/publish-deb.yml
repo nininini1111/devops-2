@@ -25,7 +25,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
 
       - name: Build static Linux binary
-        shell: pwsh
+        shell: powershell
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $env:GOOS = "linux"
@@ -37,7 +37,7 @@ jobs:
       # ── 2. Упаковка в .deb (внутри Ubuntu-контейнера) ────────────────
       - name: Package as .deb
         id: pack
-        shell: pwsh
+        shell: powershell
         run: |
           $match = Select-String -Path main.go -Pattern 'const Version = "([0-9.]+)"'
           $ver = $match.Matches[0].Groups[1].Value
@@ -52,17 +52,7 @@ jobs:
             cp dist/syspulse \"\${ROOT}/usr/bin/syspulse\"
             chmod 755 \"\${ROOT}/usr/bin/syspulse\"
 
-            cat > \"\${ROOT}/DEBIAN/control\" <<EOF
-          Package: syspulse
-          Version: ${ver}
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Maintainer: DevOps Team <devops@example.com>
-          Description: Lightweight CLI tool for a system health snapshot
-           Reads /proc and reports uptime, load average and memory info.
-          Depends: libc6 (>= 2.17)
-          EOF
+            printf 'Package: syspulse\nVersion: ${ver}\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > \"\${ROOT}/DEBIAN/control\"
 
             dpkg-deb --build --root-owner-group \"\${ROOT}\" \"dist/syspulse_${ver}_amd64.deb\"
             dpkg -I \"dist/syspulse_${ver}_amd64.deb\"
@@ -70,7 +60,7 @@ jobs:
 
       # ── 3. Публикация в Nexus (APT deploy) ───────────────────────────
       - name: Upload .deb to Nexus (APT deploy)
-        shell: pwsh
+        shell: powershell
         run: |
           $debPath = "${{ steps.pack.outputs.deb_path }}"
           $debName = Split-Path $debPath -Leaf
@@ -85,7 +75,7 @@ jobs:
 
       # ── 4. Верификация установки через apt в чистом Ubuntu ──────────
       - name: Verify install via apt in Ubuntu container
-        shell: pwsh
+        shell: powershell
         run: |
           docker run --rm ubuntu:22.04 bash -c '
             set -euo pipefail

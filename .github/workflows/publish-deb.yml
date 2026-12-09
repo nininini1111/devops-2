@@ -80,8 +80,8 @@ jobs:
 
           curl.exe --fail --silent --show-error `
             --user "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" `
-            -H "Content-Type: application/vnd.debian.binary-package" `
-            --upload-file $DEB_PATH `
+            -H "Content-Type: multipart/form-data" `
+            --data-binary "@${DEB_PATH}" `
             $URL
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           echo "Package ${DEB} deployed to Nexus APT repository 'syspulse'."

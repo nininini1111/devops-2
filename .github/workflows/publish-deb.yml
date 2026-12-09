@@ -27,41 +27,46 @@ jobs:
       - name: Build static Linux binary
         shell: powershell
         run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $env:GOOS = "linux"
           $env:GOARCH = "amd64"
           $env:CGO_ENABLED = "0"
           go build -o dist/syspulse .
-          echo "Binary built: dist/syspulse"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item dist/syspulse
 
-       # ── 2. Упаковка в .deb ───────────────────────────────────────────
+      # ── 2. Упаковка в .deb ───────────────────────────────────────────
       - name: Package as .deb
         id: pack
         shell: powershell
         run: |
+          $ErrorActionPreference = "Stop"
           $PKG = "syspulse"
           $VER = (Select-String -Path main.go -Pattern 'const Version = "([0-9.]+)"').Matches[0].Groups[1].Value
           echo "Building package ${PKG} version ${VER}"
           echo "pkg_ver=${VER}" >> $env:GITHUB_OUTPUT
           echo "deb_path=dist/${PKG}_${VER}_amd64.deb" >> $env:GITHUB_OUTPUT
 
-          $script = @'
-          set -euo pipefail
-          PKG="$1"
-          VER="$2"
-          ROOT="build/${PKG}_${VER}"
-          mkdir -p "${ROOT}/DEBIAN" "${ROOT}/usr/bin"
-          cp dist/syspulse "${ROOT}/usr/bin/${PKG}"
-          chmod 755 "${ROOT}/usr/bin/${PKG}"
+          docker rm -f deb-builder 2>$null | Out-Null
+          docker run -d --name deb-builder ubuntu:22.04 sleep 300 | Out-Null
+          try {
+            docker exec deb-builder mkdir -p "/build/${PKG}_${VER}/DEBIAN" "/build/${PKG}_${VER}/usr/bin"
+            docker cp dist/syspulse "deb-builder:/build/${PKG}_${VER}/usr/bin/${PKG}"
+            docker exec deb-builder chmod 755 "/build/${PKG}_${VER}/usr/bin/${PKG}"
 
-          printf "Package: %s\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n" "${PKG}" "${VER}" > "${ROOT}/DEBIAN/control"
+            $control = "Package: ${PKG}`nVersion: ${VER}`nSection: utils`nPriority: optional`nArchitecture: amd64`nMaintainer: DevOps Team <devops@example.com>`nDescription: Lightweight CLI tool for a system health snapshot`n Reads /proc and reports uptime, load average and memory info.`nDepends: libc6 (>= 2.17)`n"
+            [System.IO.File]::WriteAllText("$PWD\control.tmp", $control)
+            docker cp "$PWD\control.tmp" "deb-builder:/build/${PKG}_${VER}/DEBIAN/control"
+            Remove-Item "$PWD\control.tmp" -Force
 
-          dpkg-deb --build --root-owner-group "${ROOT}" "dist/${PKG}_${VER}_amd64.deb"
-          ls -lh "dist/${PKG}_${VER}_amd64.deb"
-          '@ -replace "`r", ""
-
-          $workDir = (Get-Location).Path
-          docker run --rm -v "${workDir}:/work" -w /work ubuntu:22.04 bash -c $script -- $PKG $VER
+            docker exec deb-builder dpkg-deb --build --root-owner-group "/build/${PKG}_${VER}" "/${PKG}_${VER}_amd64.deb"
+            docker cp "deb-builder:/${PKG}_${VER}_amd64.deb" "dist/${PKG}_${VER}_amd64.deb"
+          }
+          finally {
+            docker rm -f deb-builder 2>$null | Out-Null
+          }
+          Get-Item "dist/${PKG}_${VER}_amd64.deb"
 
       # ── 3. Публикация в Nexus (APT deploy) ───────────────────────────
       - name: Upload .deb to Nexus (APT deploy)
@@ -71,10 +76,6 @@ jobs:
           $DEB_PATH = "dist/syspulse_${{ steps.pack.outputs.pkg_ver }}_amd64.deb"
           $DEB = Split-Path $DEB_PATH -Leaf
           $URL = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/${DEB}"
-
-          if (-not (Test-Path $DEB_PATH)) {
-            Write-Error "File not found: $DEB_PATH (dir dist: $(Get-ChildItem dist | Out-String))"
-          }
 
           curl.exe --fail --silent --show-error `
             --user "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" `
@@ -88,14 +89,14 @@ jobs:
       - name: Verify install via apt in Ubuntu container
         shell: powershell
         run: |
+          $ErrorActionPreference = "Stop"
           echo "Installing syspulse from Nexus inside a clean ubuntu:22.04..."
           $verify = @'
           set -euo pipefail
           apt-get update -y
           apt-get install -y --no-install-recommends ca-certificates curl || true
 
-          echo "deb [trusted=yes] http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/ ${{ env.APT_DIST }} ${{ env.APT_COMPONENT }}" \
-            > /etc/apt/sources.list.d/syspulse.list
+          echo "deb [trusted=yes] http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/ ${{ env.APT_DIST }} ${{ env.APT_COMPONENT }}" > /etc/apt/sources.list.d/syspulse.list
 
           apt-get update
           apt-get install -y syspulse
@@ -108,6 +109,7 @@ jobs:
           '@ -replace "`r", ""
 
           docker run --rm ubuntu:22.04 bash -c $verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           echo "Verification passed: syspulse installed from Nexus and runs correctly."
 
       # ── 5. Артефакты (для аудита) ────────────────────────────────────

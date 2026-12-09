@@ -64,14 +64,21 @@ jobs:
       - name: Upload .deb to Nexus (APT deploy)
         shell: powershell
         run: |
-          $DEB = Split-Path "${{ steps.pack.outputs.deb_path }}" -Leaf
+          $ErrorActionPreference = "Stop"
+          $DEB_PATH = "dist/syspulse_${{ steps.pack.outputs.pkg_ver }}_amd64.deb"
+          $DEB = Split-Path $DEB_PATH -Leaf
           $URL = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/${DEB}"
+
+          if (-not (Test-Path $DEB_PATH)) {
+            Write-Error "File not found: $DEB_PATH (dir dist: $(Get-ChildItem dist | Out-String))"
+          }
 
           curl.exe --fail --silent --show-error `
             --user "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" `
             -H "Content-Type: application/vnd.debian.binary-package" `
-            --upload-file "${{ steps.pack.outputs.deb_path }}" `
-            "${URL}"
+            --upload-file $DEB_PATH `
+            $URL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           echo "Package ${DEB} deployed to Nexus APT repository 'syspulse'."
 
       # ── 4. Верификация установки через apt в чистом Ubuntu ──────────

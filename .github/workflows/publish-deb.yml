@@ -68,6 +68,7 @@ jobs:
           }
           Get-Item "dist/${PKG}_${VER}_amd64.deb"
 
+      
       # ── 3. Публикация в Nexus (APT deploy) ───────────────────────────
       - name: Upload .deb to Nexus (APT deploy)
         shell: powershell
@@ -75,7 +76,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $DEB_PATH = "dist/syspulse_${{ steps.pack.outputs.pkg_ver }}_amd64.deb"
           $DEB = Split-Path $DEB_PATH -Leaf
-          $URL = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/${DEB}"
+          $URL = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/"
 
           curl.exe --fail --silent --show-error `
             --user "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" `
